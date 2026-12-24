@@ -1,0 +1,289 @@
+name: Release
+
+on:
+  workflow_call:
+    inputs:
+      platform:
+        description: "both, ios or android"
+        type: string
+        default: both
+      distribution:
+        description: "appstore (TestFlight / Google Play) or adhoc (Firebase App Distribution)"
+        type: string
+        default: appstore
+      dry-run:
+        description: Run appitool without changing the project or uploading
+        type: boolean
+        default: false
+
+      name:
+        description: App display name. Empty keeps the project's value
+        type: string
+        default: ""
+      version:
+        description: Marketing version. Empty keeps the project's value
+        type: string
+        default: ""
+      bundle-id:
+        description: Bundle ID / package name. Empty keeps the project's value
+        type: string
+        default: ""
+      owner:
+        description: App owner. Empty keeps the project's value
+        type: string
+        default: ""
+      build-number:
+        description: Build number. Empty uses the store's latest + 1
+        type: string
+        default: ""
+
+      sdk-version:
+        description: NativeFlow SDK version, for repos that only hold nf_files. Empty when the repo is a full project
+        type: string
+        default: ""
+      sdk-url:
+        description: Base URL of the NativeFlow SDK
+        type: string
+        default: https://sdk.nativeflow.app/sdk
+
+      appitool-version:
+        description: appitool version
+        type: string
+        default: latest
+      node-version:
+        description: Node.js version. Empty uses the project's .tool-versions or mise.toml, then 24
+        type: string
+        default: ""
+      bun-version:
+        description: Bun version, for projects with a bun.lock. Empty uses the project's, then latest
+        type: string
+        default: ""
+      java-version:
+        description: Java version as mise names it, such as zulu-17. Empty uses the project's, then zulu-17
+        type: string
+        default: ""
+      xcode-version:
+        description: Xcode version or range. The ios-runner must have it
+        type: string
+        default: "27.2" # the NativeFlow prebuilds are built with it
+      use-frameworks:
+        description: "USE_FRAMEWORKS for CocoaPods: static, dynamic or empty"
+        type: string
+        default: dynamic
+      ios-runner:
+        description: Runner for the iOS job
+        type: string
+        default: xcode-27
+      android-runner:
+        description: Runner for the Android job
+        type: string
+        default: ubuntu-latest
+      artifact-retention-days:
+        description: Days to keep the built IPA / AAB / APK on the run
+        type: number
+        default: 7
+
+    # All optional here: appitool checks what the chosen distribution needs before it builds.
+    secrets:
+      APPLE_KEY:
+        required: false
+      APPLE_KEY_ID:
+        required: false
+      APPLE_ISSUER_ID:
+        required: false
+      APPLE_TEAM_ID:
+        required: false
+      GOOGLE_KEY:
+        required: false
+      FIREBASE_IOS_APP_ID:
+        required: false
+      FIREBASE_ANDROID_APP_ID:
+        required: false
+      MATCH_GIT_URL:
+        required: false
+      MATCH_GIT_BRANCH:
+        required: false
+      MATCH_GIT_TOKEN:
+        required: false
+      MATCH_PASSWORD:
+        required: false
+      SLACK_URL:
+        required: false
+      SLACK_BOT_TOKEN:
+        required: false
+      SLACK_CHANNEL:
+        required: false
+      KOKONO_URL:
+        required: false
+      KOKONO_E2E_PUBLIC_KEY:
+        required: false
+
+permissions:
+  contents: write # appitool pushes the release tag
+
+jobs:
+  ios:
+    name: iOS
+    if: ${{ contains(fromJSON('["both", "ios"]'), inputs.platform) }}
+    runs-on: ${{ inputs.ios-runner }}
+    timeout-minutes: 90
+    concurrency:
+      group: nf-release-ios-${{ inputs.distribution }}-${{ inputs.bundle-id }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # release notes and tags come from Git history
+
+      - uses: appibara-ltd/nf-workflows/.github/actions/setup-sdk@v2
+        if: ${{ inputs.sdk-version }}
+        with:
+          version: ${{ inputs.sdk-version }}
+          url: ${{ inputs.sdk-url }}
+
+      - uses: appibara-ltd/nf-workflows/.github/actions/setup-tools@v2
+        with:
+          node-version: ${{ inputs.node-version }}
+          bun-version: ${{ inputs.bun-version }}
+
+      - uses: appibara-ltd/nf-workflows/.github/actions/setup-js@v2
+
+      - uses: appibara-ltd/nf-workflows/.github/actions/configure-app@v2
+        with:
+          name: ${{ inputs.name }}
+          version: ${{ inputs.version }}
+          bundle-id: ${{ inputs.bundle-id }}
+          owner: ${{ inputs.owner }}
+
+      - uses: appibara-ltd/nf-workflows/.github/actions/setup-ios@v2
+        with:
+          xcode-version: ${{ inputs.xcode-version }}
+          use-frameworks: ${{ inputs.use-frameworks }}
+
+      - uses: appibara-ltd/setup-appitool@v1
+        with:
+          version: ${{ inputs.appitool-version }}
+          cache-spm: true
+          spm-resolved-files: ios/*.xcworkspace/xcshareddata/swiftpm/Package.resolved
+
+      - name: Release
+        run: |
+          ARGS=(--no-silent -d "$DISTRIBUTION")
+          if [ -n "$BUILD_NUMBER" ]; then ARGS+=(--build-number "$BUILD_NUMBER"); fi
+          if [ "$DRY_RUN" = true ]; then ARGS+=(--dry-run); fi
+          appitool flow ios "${ARGS[@]}"
+        env:
+          DISTRIBUTION: ${{ inputs.distribution }}
+          BUILD_NUMBER: ${{ inputs.build-number }}
+          DRY_RUN: ${{ inputs.dry-run }}
+          GITHUB_TOKEN: ${{ github.token }}
+          APPLE_KEY: ${{ secrets.APPLE_KEY }}
+          APPLE_KEY_ID: ${{ secrets.APPLE_KEY_ID }}
+          APPLE_ISSUER_ID: ${{ secrets.APPLE_ISSUER_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          GOOGLE_KEY: ${{ secrets.GOOGLE_KEY }}
+          FIREBASE_IOS_APP_ID: ${{ secrets.FIREBASE_IOS_APP_ID }}
+          MATCH_GIT_URL: ${{ secrets.MATCH_GIT_URL }}
+          MATCH_GIT_BRANCH: ${{ secrets.MATCH_GIT_BRANCH }}
+          MATCH_GIT_TOKEN: ${{ secrets.MATCH_GIT_TOKEN }}
+          MATCH_PASSWORD: ${{ secrets.MATCH_PASSWORD }}
+          SLACK_URL: ${{ secrets.SLACK_URL }}
+          SLACK_BOT_TOKEN: ${{ secrets.SLACK_BOT_TOKEN }}
+          SLACK_CHANNEL: ${{ secrets.SLACK_CHANNEL }}
+          KOKONO_URL: ${{ secrets.KOKONO_URL }}
+          KOKONO_E2E_PUBLIC_KEY: ${{ secrets.KOKONO_E2E_PUBLIC_KEY }}
+
+      # Also after a failed upload, so the build is not lost.
+      - name: Upload build
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: ios-${{ inputs.distribution }}
+          path: |
+            ~/.appitool/ios/*/build/*/*.ipa
+            ~/.appitool/ios/*/build/*/*.dSYM.zip
+          if-no-files-found: ignore
+          retention-days: ${{ inputs.artifact-retention-days }}
+
+  android:
+    name: Android
+    if: ${{ contains(fromJSON('["both", "android"]'), inputs.platform) }}
+    runs-on: ${{ inputs.android-runner }}
+    timeout-minutes: 90
+    concurrency:
+      group: nf-release-android-${{ inputs.distribution }}-${{ inputs.bundle-id }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: appibara-ltd/nf-workflows/.github/actions/setup-sdk@v2
+        if: ${{ inputs.sdk-version }}
+        with:
+          version: ${{ inputs.sdk-version }}
+          url: ${{ inputs.sdk-url }}
+
+      - uses: appibara-ltd/nf-workflows/.github/actions/setup-tools@v2
+        with:
+          node-version: ${{ inputs.node-version }}
+          bun-version: ${{ inputs.bun-version }}
+          java-version: ${{ inputs.java-version }}
+          android: true
+
+      - uses: appibara-ltd/nf-workflows/.github/actions/setup-js@v2
+
+      - uses: appibara-ltd/nf-workflows/.github/actions/configure-app@v2
+        with:
+          name: ${{ inputs.name }}
+          version: ${{ inputs.version }}
+          bundle-id: ${{ inputs.bundle-id }}
+          owner: ${{ inputs.owner }}
+
+      - uses: appibara-ltd/nf-workflows/.github/actions/setup-android@v2
+
+      - uses: appibara-ltd/setup-appitool@v1
+        with:
+          version: ${{ inputs.appitool-version }}
+
+      - name: Release
+        run: |
+          ARGS=(--no-silent -d "$DISTRIBUTION")
+          if [ -n "$BUILD_NUMBER" ]; then ARGS+=(--build-number "$BUILD_NUMBER"); fi
+          if [ "$DRY_RUN" = true ]; then ARGS+=(--dry-run); fi
+          appitool flow android "${ARGS[@]}"
+        env:
+          DISTRIBUTION: ${{ inputs.distribution }}
+          BUILD_NUMBER: ${{ inputs.build-number }}
+          DRY_RUN: ${{ inputs.dry-run }}
+          GITHUB_TOKEN: ${{ github.token }}
+          GOOGLE_KEY: ${{ secrets.GOOGLE_KEY }}
+          FIREBASE_ANDROID_APP_ID: ${{ secrets.FIREBASE_ANDROID_APP_ID }}
+          MATCH_GIT_URL: ${{ secrets.MATCH_GIT_URL }}
+          MATCH_GIT_BRANCH: ${{ secrets.MATCH_GIT_BRANCH }}
+          MATCH_GIT_TOKEN: ${{ secrets.MATCH_GIT_TOKEN }}
+          MATCH_PASSWORD: ${{ secrets.MATCH_PASSWORD }}
+          SLACK_URL: ${{ secrets.SLACK_URL }}
+          SLACK_BOT_TOKEN: ${{ secrets.SLACK_BOT_TOKEN }}
+          SLACK_CHANNEL: ${{ secrets.SLACK_CHANNEL }}
+          KOKONO_URL: ${{ secrets.KOKONO_URL }}
+          KOKONO_E2E_PUBLIC_KEY: ${{ secrets.KOKONO_E2E_PUBLIC_KEY }}
+
+      # A failed build still leaves its compiled objects for the next run.
+      - name: Save ccache
+        if: ${{ always() }}
+        uses: actions/cache/save@v6
+        with:
+          path: ~/.ccache
+          key: ccache-android-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Upload build
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-${{ inputs.distribution }}
+          path: |
+            ~/.appitool/android/*/build/*/*.aab
+            ~/.appitool/android/*/build/*/*.apk
+          if-no-files-found: ignore
+          retention-days: ${{ inputs.artifact-retention-days }}

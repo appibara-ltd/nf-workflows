@@ -1,0 +1,66 @@
+name: Setup Android
+description: Set up Gradle and ccache, and make room for a React Native build on Linux runners. Run setup-tools with `android` first.
+
+runs:
+  using: composite
+  steps:
+    - name: Free disk space
+      if: ${{ runner.os == 'Linux' }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        NDK="$(sed -n 's/.*ndkVersion *= *"\(.*\)".*/\1/p' android/build.gradle | head -n 1)"
+        NDK_DIR=/usr/local/lib/android/sdk/ndk
+        if [ -n "$NDK" ] && [ -d "$NDK_DIR" ]; then
+          sudo find "$NDK_DIR" -mindepth 1 -maxdepth 1 ! -name "$NDK" -exec rm -rf {} +
+        fi
+        sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+        df -h /
+
+    # "basic" is the open-source provider over actions/cache. Native code is cached by ccache.
+    - uses: gradle/actions/setup-gradle@v6
+      with:
+        cache-provider: basic
+
+    # CMake reads the launcher variables, so every native module goes through ccache.
+    # The full path skips the mise shim, which would add its startup time to every compile.
+    - name: Configure ccache
+      shell: bash
+      run: |
+        set -euo pipefail
+        CCACHE="$(mise which ccache)"
+        {
+          echo "CMAKE_C_COMPILER_LAUNCHER=$CCACHE"
+          echo "CMAKE_CXX_COMPILER_LAUNCHER=$CCACHE"
+          echo "CCACHE_DIR=$HOME/.ccache"
+          echo "CCACHE_BASEDIR=$GITHUB_WORKSPACE"
+          echo "CCACHE_MAXSIZE=2G"
+          echo "CCACHE_COMPILERCHECK=content"
+          echo "CCACHE_SLOPPINESS=pch_defines,time_macros,include_file_mtime,include_file_ctime"
+        } >> "$GITHUB_ENV"
+
+    # The release workflow saves this cache, even when the build fails.
+    - name: Restore ccache
+      uses: actions/cache/restore@v6
+      with:
+        path: ~/.ccache
+        key: ccache-android-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
+        restore-keys: ccache-android-${{ runner.os }}-
+
+    # Private-repo Linux runners have 8 GB of RAM: add swap and cap Gradle.
+    # ~/.gradle/gradle.properties overrides android/gradle.properties.
+    - name: Limit build memory
+      if: ${{ runner.os == 'Linux' }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        sudo fallocate -l 8G /swapfile-ci
+        sudo chmod 600 /swapfile-ci
+        sudo mkswap /swapfile-ci >/dev/null
+        sudo swapon /swapfile-ci
+        mkdir -p ~/.gradle
+        cat >> ~/.gradle/gradle.properties <<'EOF'
+        org.gradle.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=1g
+        org.gradle.workers.max=2
+        kotlin.daemon.jvmargs=-Xmx1g
+        EOF

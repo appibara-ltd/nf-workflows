@@ -1,0 +1,52 @@
+name: Setup NativeFlow SDK
+description: Download the NativeFlow base SDK and lay it under the app. Files the app already has win over the SDK's.
+
+inputs:
+  version:
+    description: SDK version, such as `0.0.1`. Downloads `<url>/base-<version>.zip`.
+    required: true
+  url:
+    description: Base URL the SDK is downloaded from.
+    required: false
+    default: https://sdk.nativeflow.app/sdk
+
+runs:
+  using: composite
+  steps:
+    - name: Install NativeFlow SDK
+      shell: bash
+      env:
+        SDK_VERSION: ${{ inputs.version }}
+        SDK_URL: ${{ inputs.url }}
+      run: |
+        set -euo pipefail
+        URL="${SDK_URL%/}/base-${SDK_VERSION}.zip"
+        TMP="$(mktemp -d)"
+        trap 'rm -rf "$TMP"' EXIT
+
+        if ! curl -fsSL --retry 3 "$URL" -o "$TMP/sdk.zip"; then
+          echo "::error title=NativeFlow SDK::Could not download $URL. Check sdk-version and sdk-url."
+          exit 1
+        fi
+        unzip -q "$TMP/sdk.zip" -d "$TMP/sdk"
+        rm -rf "$TMP/sdk/__MACOSX"
+
+        # The zip holds either the project itself or one folder that contains it.
+        ROOT="$TMP/sdk"
+        if [ ! -f "$ROOT/package.json" ]; then
+          ROOT="$(dirname "$(find "$TMP/sdk" -mindepth 2 -maxdepth 2 -name package.json | head -n 1)")"
+        fi
+        if [ ! -f "$ROOT/package.json" ]; then
+          echo "::error title=NativeFlow SDK::$URL does not contain a NativeFlow project (no package.json)."
+          exit 1
+        fi
+
+        # The app keeps its sources in nf_files/; the SDK reads them from src/nf_files/.
+        if [ -d nf_files ]; then
+          rm -rf "$ROOT/src/nf_files"
+          mkdir -p src
+          mv nf_files src/nf_files
+        fi
+
+        rsync -a --ignore-existing --exclude .git "$ROOT/" ./
+        echo "Installed NativeFlow SDK $SDK_VERSION"

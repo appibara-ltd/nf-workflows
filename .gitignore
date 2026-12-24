@@ -1,8 +1,14 @@
-vendor
+.DS_Store
 node_modules
-fastlane/README.md
-fastlane/report.xml
+vendor
+
+# Local credentials: never commit these
+.env
+.env.*
 id_*
-id_*.pub
-.env.deploy
-firebase_credentials.json
+*.p8
+*.p12
+*.pem
+*.keystore
+*.jks
+*credentials*.json

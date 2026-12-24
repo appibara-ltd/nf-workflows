@@ -1,0 +1,63 @@
+name: Setup tools
+description: Install Node.js, Bun, Java and ccache with mise. Versions come from the inputs, then the project's .tool-versions or mise.toml, then the defaults here.
+
+inputs:
+  node-version:
+    description: Node.js version. Defaults to the project's, then 24.
+    required: false
+    default: ""
+  bun-version:
+    description: Bun version, used when the project has a bun.lock. Defaults to the project's, then latest.
+    required: false
+    default: ""
+  java-version:
+    description: Java version as mise names it, such as `zulu-17`. Defaults to the project's, then zulu-17.
+    required: false
+    default: ""
+  android:
+    description: Also install Java and ccache.
+    required: false
+    default: "false"
+
+runs:
+  using: composite
+  steps:
+    # Only these tools are installed, not everything the project lists (such as Ruby).
+    - name: Resolve tool versions
+      id: tools
+      shell: bash
+      env:
+        NODE_INPUT: ${{ inputs.node-version }}
+        BUN_INPUT: ${{ inputs.bun-version }}
+        JAVA_INPUT: ${{ inputs.java-version }}
+        ANDROID: ${{ inputs.android }}
+      run: |
+        set -euo pipefail
+        ARGS=()
+
+        # add <tool> <names in config files> <input> <default>
+        add() {
+          local version="$3"
+          if [ -z "$version" ] && grep -qsE "^[[:space:]]*\"?($2)\"?[[:space:]=]" .tool-versions mise.toml .mise.toml; then
+            ARGS+=("$1") # the project pins it
+            return
+          fi
+          version="${version:-$4}"
+          ARGS+=("$1@$version")
+          # Makes mise use this version in the next steps too.
+          echo "MISE_$(echo "$1" | tr '[:lower:]' '[:upper:]')_VERSION=$version" >> "$GITHUB_ENV"
+        }
+
+        add node 'node|nodejs' "$NODE_INPUT" 24
+        if [ -f bun.lock ]; then add bun bun "$BUN_INPUT" latest; fi
+        if [ "$ANDROID" = true ]; then
+          add java java "$JAVA_INPUT" zulu-17
+          add ccache ccache "" latest
+        fi
+
+        echo "args=${ARGS[*]}" >> "$GITHUB_OUTPUT"
+        echo "mise install ${ARGS[*]}"
+
+    - uses: jdx/mise-action@v5
+      with:
+        install_args: ${{ steps.tools.outputs.args }}

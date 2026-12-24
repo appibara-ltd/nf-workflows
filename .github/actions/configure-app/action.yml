@@ -1,0 +1,70 @@
+name: Configure NativeFlow app
+description: Apply app info with the NativeFlow CLI (`npm run app`) and compile nf_files. Empty inputs keep the project's value.
+
+inputs:
+  name:
+    description: App display name.
+    required: false
+    default: ""
+  version:
+    description: Marketing version, such as `1.2.0`.
+    required: false
+    default: ""
+  bundle-id:
+    description: Bundle ID / package name.
+    required: false
+    default: ""
+  owner:
+    description: App owner.
+    required: false
+    default: ""
+  compile:
+    description: Generate the splash screen and compile src/nf_files when that folder exists.
+    required: false
+    default: "true"
+
+outputs:
+  bundle-id:
+    description: Bundle ID in app.json after the changes.
+    value: ${{ steps.info.outputs.bundle-id }}
+
+runs:
+  using: composite
+  steps:
+    # `app set` skips empty values. The build number is left alone (0 is skipped too):
+    # appitool picks the next one from the store.
+    - name: Set app info
+      if: ${{ inputs.name || inputs.version || inputs.bundle-id || inputs.owner }}
+      shell: bash
+      env:
+        APP_NAME: ${{ inputs.name }}
+        APP_VERSION: ${{ inputs.version }}
+        APP_BUNDLE_ID: ${{ inputs.bundle-id }}
+        APP_OWNER: ${{ inputs.owner }}
+      run: |
+        npm run app set -- \
+          --name="$APP_NAME" \
+          --market-version="$APP_VERSION" \
+          --bundle-id="$APP_BUNDLE_ID" \
+          --bundle-version=0 \
+          --owner="$APP_OWNER"
+
+    - name: Compile nf_files
+      if: ${{ inputs.compile == 'true' }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        if [ -d src/nf_files ]; then
+          npm run app splash
+          npm run app compile
+        else
+          echo "No src/nf_files: using the committed sources as they are."
+        fi
+
+    - name: Read app info
+      id: info
+      shell: bash
+      run: |
+        set -euo pipefail
+        BUNDLE_ID="$(jq -er .bundleId app.json)"
+        echo "bundle-id=$BUNDLE_ID" >> "$GITHUB_OUTPUT"

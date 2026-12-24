@@ -1,105 +1,98 @@
-name: Create Bundle
+name: Bundle JS
 
 on:
   workflow_call:
     inputs:
-      sdk_version:
-        description: "Nativeflow sdk version"
-        default: "0.0.1"
+      platform:
+        description: "both, ios or android"
         type: string
-      sdk_location:
-        description: "Nativeflow sdk location to download"
-        default: "nativeflow.app"
-        type: string
+        default: both
       name:
-        description: "name of your application"
-        default: "NativeFlow Application"
+        description: App display name. Empty keeps the project's value
         type: string
+        default: ""
       version:
-        description: "Semver version"
-        default: "1.0.0"
+        description: Marketing version. Empty keeps the project's value
         type: string
-      bundle_id:
-        description: "Unique bundle id of your app"
-        default: "app.nativeflow.base"
+        default: ""
+      bundle-id:
+        description: Bundle ID / package name. Empty keeps the project's value
         type: string
-      bundle_version:
-        description: "Bundle version of your app"
-        default: "1"
-        type: string
+        default: ""
       owner:
-        description: "Application owner"
-        default: "NativeFlow"
+        description: App owner. Empty keeps the project's value
         type: string
-      build_ios:
-        description: "Build iOS"
-        default: true
-        type: boolean
-      build_android:
-        description: "Build Android"
-        default: true
-        type: boolean
+        default: ""
+      sdk-version:
+        description: NativeFlow SDK version, for repos that only hold nf_files. Empty when the repo is a full project
+        type: string
+        default: ""
+      sdk-url:
+        description: Base URL of the NativeFlow SDK
+        type: string
+        default: https://sdk.nativeflow.app/sdk
+      node-version:
+        description: Node.js version. Empty uses the project's .tool-versions or mise.toml, then 24
+        type: string
+        default: ""
+      bun-version:
+        description: Bun version, for projects with a bun.lock. Empty uses the project's, then latest
+        type: string
+        default: ""
+      runner:
+        description: Runner for the jobs
+        type: string
+        default: ubuntu-latest
+      artifact-retention-days:
+        description: Days to keep the bundle zip on the run
+        type: number
+        default: 90
 
-env:
-  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+permissions:
+  contents: read
 
 jobs:
-  iOS:
-    runs-on: ubuntu-latest
-    if: inputs.build_ios
+  bundle:
+    name: Bundle (${{ matrix.platform }})
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: ${{ fromJSON(inputs.platform == 'both' && '["ios", "android"]' || format('["{0}"]', inputs.platform)) }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
-      - name: Setup Base
-        uses: appibara-ltd/nf-workflows/.github/actions/setup-base@main
+      - uses: appibara-ltd/nf-workflows/.github/actions/setup-sdk@v2
+        if: ${{ inputs.sdk-version }}
         with:
-          sdk_version: ${{ inputs.sdk_version }}
-          sdk_location: ${{ inputs.sdk_location }}
+          version: ${{ inputs.sdk-version }}
+          url: ${{ inputs.sdk-url }}
 
-      - name: Setup Dependencies
-        uses: appibara-ltd/nf-workflows/.github/actions/setup-dependencies@main
+      - uses: appibara-ltd/nf-workflows/.github/actions/setup-tools@v2
         with:
-          setup_java: true
-          native_active: false
+          node-version: ${{ inputs.node-version }}
+          bun-version: ${{ inputs.bun-version }}
 
-      - name: Set App Info
-        run: npm run app set -- --name "${{ inputs.name }}" --market-version "${{ inputs.version }}" --bundle-id "${{ inputs.bundle_id }}" --bundle-version ${{ inputs.bundle_version }} --owner "${{ inputs.owner }}"
+      - uses: appibara-ltd/nf-workflows/.github/actions/setup-js@v2
 
-      - name: Create JS Bundle
-        run: npm run app archive -- --platform=ios
+      - uses: appibara-ltd/nf-workflows/.github/actions/configure-app@v2
+        id: app
+        with:
+          name: ${{ inputs.name }}
+          version: ${{ inputs.version }}
+          bundle-id: ${{ inputs.bundle-id }}
+          owner: ${{ inputs.owner }}
+          compile: false # `app archive` compiles by itself
+
+      - name: Create JS bundle
+        run: npm run app archive -- --platform="$PLATFORM"
+        env:
+          PLATFORM: ${{ matrix.platform }}
 
       - uses: actions/upload-artifact@v7
         with:
-          name: ${{ inputs.bundle_id }}_ios
-          path: build/${{ inputs.bundle_id }}_ios.zip
-          retention-days: 90
-
-  Android:
-    runs-on: ubuntu-latest
-    if: inputs.build_android
-    steps:
-      - uses: actions/checkout@v6
-
-      - name: Setup Base
-        uses: appibara-ltd/nf-workflows/.github/actions/setup-base@main
-        with:
-          sdk_version: ${{ inputs.sdk_version }}
-          sdk_location: ${{ inputs.sdk_location }}
-
-      - name: Setup Dependencies
-        uses: appibara-ltd/nf-workflows/.github/actions/setup-dependencies@main
-        with:
-          setup_java: true
-          native_active: false
-
-      - name: Set App Info
-        run: npm run app set -- --name "${{ inputs.name }}" --market-version "${{ inputs.version }}" --bundle-id "${{ inputs.bundle_id }}" --bundle-version ${{ inputs.bundle_version }} --owner "${{ inputs.owner }}"
-
-      - name: Create JS Bundle
-        run: npm run app archive -- --platform=android
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: ${{ inputs.bundle_id }}_android
-          path: build/${{ inputs.bundle_id }}_android.zip
-          retention-days: 90
+          name: ${{ steps.app.outputs.bundle-id }}_${{ matrix.platform }}
+          path: build/${{ steps.app.outputs.bundle-id }}_${{ matrix.platform }}.zip
+          if-no-files-found: error
+          retention-days: ${{ inputs.artifact-retention-days }}

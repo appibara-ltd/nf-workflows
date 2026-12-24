@@ -1,223 +1,117 @@
-# NF Workflows
+# NativeFlow Workflows
 
-React Native uygulamalar için yeniden kullanılabilir (reusable) GitHub Actions workflow template'leri.
+Reusable GitHub Actions workflows that build and release [NativeFlow](https://nativeflow.app) apps. [appitool](https://appitool.appibara.com) does the signing, building and uploading.
 
-## 📁 Proje Yapısı
+| Workflow | What it does |
+|---|---|
+| [`release.yml`](.github/workflows/release.yml) | Builds, signs and uploads the iOS and Android apps |
+| [`bundle-js.yml`](.github/workflows/bundle-js.yml) | Creates the JS bundle zip for each platform |
 
-```
-nf_workflows/
-├── .github/workflows/
-│   ├── setup-node.yml              # Node.js ortam kurulumu
-│   ├── ios-build.yml               # iOS build (archive + IPA)
-│   ├── ios-deploy-testflight.yml   # TestFlight deploy
-│   ├── ios-deploy-firebase.yml     # iOS Firebase App Distribution
-│   ├── android-build.yml           # Android APK/AAB build
-│   ├── android-deploy-play.yml     # Google Play Store deploy
-│   ├── android-deploy-firebase.yml # Android Firebase App Distribution
-│   └── create-github-release.yml   # GitHub Release oluşturma
-├── fastlane/
-│   ├── Fastfile                    # iOS Fastlane lanes
-│   └── utils/
-│       ├── config_helper.rb        # ENV konfigürasyon yönetimi
-│       ├── file_helper.rb          # Dosya işlemleri (base64, zip)
-│       └── github_helper.rb        # GitHub API entegrasyonu
-└── README.md
-```
-
-## 🚀 Kullanım
-
-### Workflow'ları Çağırma
-
-Bu repo'daki reusable workflow'ları kendi projenizden `workflow_call` ile çağırabilirsiniz.
-
-`secrets: inherit` kullanarak secret'ları her job'da tek tek tanımlamak yerine otomatik aktarabilirsiniz. Secret'lar şu kaynaktan inherit edilir:
-
-1. **GitHub Repo Settings** → `Settings` → `Secrets and variables` → `Actions` → `Repository secrets`
-2. **GitHub Organization Settings** → `Settings` → `Secrets and variables` → `Actions` (org seviyesinde tanımlanan secret'lar tüm repo'lara aktarılabilir)
-
-Gerekli secret'ların tam listesi için aşağıdaki [Gerekli Secrets](#-gerekli-secrets) bölümüne bakınız.
+## Release an app
 
 ```yaml
-# .github/workflows/deploy-ios.yml
-name: Deploy iOS
+# .github/workflows/release.yml in the app's repo
+name: Release
 
 on:
-  push:
-    branches: [main]
+  workflow_dispatch:
+    inputs:
+      platform:
+        type: choice
+        options: [both, ios, android]
+        default: both
+      distribution:
+        type: choice
+        options: [appstore, adhoc]
+        default: appstore
+
+permissions:
+  contents: write # appitool pushes the release tag
 
 jobs:
-  deploy:
-    uses: appibara/nf_workflows/.github/workflows/ios-deploy-testflight.yml@main
-    with:
-      scheme: "MyApp"
-      workspace-name: "MyApp"
-    secrets: inherit
-```
-
-### Android Build Örneği
-
-```yaml
-# .github/workflows/build-android.yml
-name: Build Android
-
-on:
-  pull_request:
-    branches: [main]
-
-jobs:
-  build:
-    uses: appibara/nf_workflows/.github/workflows/android-build.yml@main
-    with:
-      build-type: "apk"
-      build-variant: "release"
-    secrets: inherit
-```
-
-### iOS Full Pipeline Örneği (Archive → Release → TestFlight)
-
-Aşağıdaki örnekte 3 workflow birbirine bağlı şekilde sırasıyla çalışır. `secrets: inherit` sayesinde secret'lar bir kere repo'da tanımlanır, her job'a otomatik aktarılır:
-
-```yaml
-# .github/workflows/ios-full-pipeline.yml
-name: iOS Full Pipeline
-
-on:
-  push:
-    branches: [main]
-
-jobs:
-  # 1. iOS Archive oluştur
-  build:
-    uses: appibara/nf_workflows/.github/workflows/ios-build.yml@main
-    with:
-      scheme: "MyApp"
-      workspace-name: "MyApp"
-      export-method: "app-store"
-      fastlane-lane: "create_archive"
-      upload-artifact: true
-      artifact-name: "ios-archive"
-    secrets: inherit
-
-  # 2. GitHub Release oluştur (build tamamlandıktan sonra)
   release:
-    needs: build
-    uses: appibara/nf_workflows/.github/workflows/create-github-release.yml@main
+    uses: appibara-ltd/nf-workflows/.github/workflows/release.yml@v2
     with:
-      tag-name: "v${{ needs.build.outputs.version }}_${{ needs.build.outputs.build-number }}"
-      release-name: "v${{ needs.build.outputs.version }} (${{ needs.build.outputs.build-number }})"
-      artifact-name: "ios-archive"
-      generate-release-notes: true
-
-  # 3. TestFlight'a deploy et (release oluşturulduktan sonra)
-  deploy:
-    needs: [build, release]
-    uses: appibara/nf_workflows/.github/workflows/ios-deploy-testflight.yml@main
-    with:
-      scheme: "MyApp"
-      workspace-name: "MyApp"
+      platform: ${{ inputs.platform }}
+      distribution: ${{ inputs.distribution }}
     secrets: inherit
 ```
 
-## 🔧 Workflow Listesi
+- `appstore` uploads to TestFlight and Google Play.
+- `adhoc` uploads to Firebase App Distribution.
+- `secrets: inherit` only works for repos in the same organization or enterprise. Elsewhere, pass each secret by name.
 
-### `setup-node.yml`
-Node.js ortamı kurulumu. Caching desteği ve opsiyonel CocoaPods kurulumu.
+### Two kinds of repo
 
-| Input | Varsayılan | Açıklama |
-|-------|-----------|----------|
-| `node-version` | `24` | Node.js versiyonu |
-| `cache-pods` | `false` | CocoaPods cache |
-| `install-pods` | `false` | CocoaPods kurulumu |
+- **Full project** (has `ios/`, `android/` and `package.json`): leave `sdk-version` empty.
+- **`nf_files` only**: set `sdk-version`. The workflow downloads `https://sdk.nativeflow.app/sdk/base-<version>.zip` and lays it under the repo. Files already in the repo win over the SDK's. Also set `name`, `version`, `bundle-id` and `owner`, or the app keeps the SDK's defaults.
 
----
+If `src/nf_files` exists, the workflow runs `npm run app splash` and `npm run app compile` before building.
 
-### `ios-build.yml`
-iOS archive ve IPA oluşturma. Code signing (match) destekli.
+### Inputs
 
-| Input | Varsayılan | Açıklama |
-|-------|-----------|----------|
-| `scheme` | *(zorunlu)* | Xcode scheme adı |
-| `workspace-name` | *(zorunlu)* | Xcode workspace adı |
-| `export-method` | `app-store` | Export metodu |
-| `fastlane-lane` | `create_archive` | Çalıştırılacak lane |
-| `xcode-version` | `latest-stable` | Xcode versiyonu |
+| Input | Default | Description |
+|---|---|---|
+| `platform` | `both` | `both`, `ios` or `android` |
+| `distribution` | `appstore` | `appstore` or `adhoc` |
+| `dry-run` | `false` | Run appitool without changing the project or uploading |
+| `name`, `version`, `bundle-id`, `owner` | project's value | Applied with `npm run app set` |
+| `build-number` | store's latest + 1 | Build number / version code |
+| `sdk-version` | | NativeFlow SDK version, for `nf_files` repos |
+| `sdk-url` | `https://sdk.nativeflow.app/sdk` | Where the SDK is downloaded from |
+| `appitool-version` | `latest` | Pin it for repeatable builds |
+| `node-version` | project's, then `24` | |
+| `bun-version` | project's, then `latest` | Only used with a `bun.lock` |
+| `java-version` | project's, then `zulu-17` | |
+| `xcode-version` | `27.2` | Version or range, such as `^27`. The NativeFlow prebuilds are built with 27.2 |
+| `use-frameworks` | `dynamic` | `static`, `dynamic` or empty. React Native Firebase with Swift packages rejects `static` |
+| `ios-runner` | `xcode-27` | Must have the chosen Xcode. `macos-26` only has Xcode 26 |
+| `android-runner` | `ubuntu-latest` | |
+| `artifact-retention-days` | `7` | How long the IPA, AAB or APK stays on the run |
 
----
+### Tools
 
-### `ios-deploy-testflight.yml`
-TestFlight'a deploy. `internal` Fastlane lane'ini çalıştırır.
+[mise](https://mise.jdx.dev) installs Node.js, Bun, Java and ccache. Pin versions in the project's `.tool-versions` or `mise.toml`; the inputs override them. The SDK brings its own `.tool-versions`. CocoaPods and Xcode come from the runner.
 
----
+### Secrets
 
-### `ios-deploy-firebase.yml`
-iOS Firebase App Distribution'a deploy. `adhoc` Fastlane lane'ini çalıştırır. Ek secret: `FIREBASE_CREDENTIALS`.
+| Secret | Needed for |
+|---|---|
+| `APPLE_KEY`, `APPLE_KEY_ID`, `APPLE_ISSUER_ID` | iOS. The key is Base64 or raw PEM |
+| `MATCH_GIT_URL`, `MATCH_GIT_TOKEN`, `MATCH_PASSWORD` | Signing on both platforms: Apple certificates and profiles, and the Android keystore with its passwords. The token is an HTTPS token or an SSH private key |
+| `GOOGLE_KEY` | Google Play and Firebase. Service account JSON, raw or Base64 |
+| `FIREBASE_IOS_APP_ID`, `FIREBASE_ANDROID_APP_ID` | `adhoc` |
+| `APPLE_TEAM_ID`, `MATCH_GIT_BRANCH` | Optional. The branch defaults to `master` |
+| `SLACK_URL`, or `SLACK_BOT_TOKEN` and `SLACK_CHANNEL` | Optional Slack messages |
+| `KOKONO_URL`, `KOKONO_E2E_PUBLIC_KEY` | Optional KokoNo notifications |
 
----
+CI only reads the signing repo. Create certificates, profiles and keystores beforehand on your computer with [`appitool match`](https://appitool.appibara.com/commands/match).
 
-### `android-build.yml`
-Android APK veya AAB oluşturma. Gradle ile build ve keystore signing.
+## Create JS bundles
 
-| Input | Varsayılan | Açıklama |
-|-------|-----------|----------|
-| `build-type` | `bundle` | Build tipi (apk/bundle) |
-| `build-variant` | `release` | Build variant |
-| `java-version` | `17` | Java versiyonu |
+```yaml
+jobs:
+  bundle:
+    uses: appibara-ltd/nf-workflows/.github/workflows/bundle-js.yml@v2
+    with:
+      sdk-version: 0.0.22-rc.44
+      name: My App
+      version: 1.0.0
+      bundle-id: com.example.app
+      owner: Example Ltd
+```
 
----
+Each platform's zip is attached to the run as `<bundle-id>_<platform>`. The inputs work as in `release.yml`; `runner` picks the machine.
 
-### `android-deploy-play.yml`
-Google Play Store'a AAB deploy. Fastlane `supply` kullanır.
+## Release from your computer
 
-| Input | Varsayılan | Açıklama |
-|-------|-----------|----------|
-| `track` | `internal` | Play Store track'i |
-| `package-name` | *(zorunlu)* | Android paket adı |
+```sh
+appitool flow ios -d adhoc
+appitool flow android -d appstore --dry-run
+```
 
----
+appitool reads the names in the secrets table from the environment or `.env`.
 
-### `android-deploy-firebase.yml`
-Android Firebase App Distribution'a APK deploy.
+## Working on this repo
 
-| Input | Varsayılan | Açıklama |
-|-------|-----------|----------|
-| `firebase-app-id` | *(zorunlu)* | Firebase App ID |
-| `firebase-groups` | `internal` | Tester grupları |
-
----
-
-### `create-github-release.yml`
-GitHub Release oluşturma ve artifact ekleme.
-
-| Input | Varsayılan | Açıklama |
-|-------|-----------|----------|
-| `tag-name` | *(zorunlu)* | Release tag adı |
-| `release-name` | *(zorunlu)* | Release başlığı |
-| `generate-release-notes` | `true` | Otomatik release notes |
-
-## 🔐 Gerekli Secrets
-
-### iOS
-| Secret | Açıklama |
-|--------|----------|
-| `APP_IDENTIFIER` | Bundle identifier |
-| `APPLE_DEVELOPER_PORTAL_TEAM_ID` | Apple Developer Team ID |
-| `APPLE_STORE_CONNECT_TEAM_ID` | App Store Connect Team ID |
-| `APPLE_KEY` | App Store Connect API Key (base64) |
-| `APPLE_KEY_ID` | API Key ID |
-| `APPLE_ISSUER_ID` | API Issuer ID |
-| `MATCH_REPO_URL` | Match certificates repo URL |
-| `MATCH_REPO_USERNAME` | Match repo username |
-| `MATCH_PASSWORD` | Match passphrase |
-| `MATCH_REPO_BRANCH` | Match repo branch |
-| `MATCH_REPO_PRIVATE_KEY` | Match repo SSH key (base64) |
-| `FIREBASE_CREDENTIALS` | Firebase SA key (base64) — sadece Firebase deploy |
-
-### Android
-| Secret | Açıklama |
-|--------|----------|
-| `ANDROID_KEYSTORE_BASE64` | Keystore dosyası (base64) |
-| `ANDROID_KEYSTORE_PASSWORD` | Keystore şifresi |
-| `ANDROID_KEY_ALIAS` | Key alias |
-| `ANDROID_KEY_PASSWORD` | Key şifresi |
-| `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON` | Play Console SA key (base64) — sadece Play deploy |
-| `FIREBASE_CREDENTIALS` | Firebase SA key (base64) — sadece Firebase deploy |
+`release.yml` and `bundle-js.yml` load the actions in `.github/actions` from the `v2` branch, so changes there take effect for every app once they are pushed to `v2`.
