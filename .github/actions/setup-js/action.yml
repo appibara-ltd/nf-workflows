@@ -18,12 +18,14 @@ runs:
           exit 1
         fi
 
+    # Bun links packages from its cache, so `patch-package` in older SDKs also patches the cached ones. Newer SDKs
+    # can't patch those again: a Bun cache is only for the same bun.lock.
     - name: Cache packages
       uses: actions/cache@v6
       with:
         path: ${{ steps.detect.outputs.manager == 'bun' && '~/.bun/install/cache' || '~/.npm' }}
         key: ${{ steps.detect.outputs.manager }}-${{ runner.os }}-${{ hashFiles('bun.lock', 'package-lock.json') }}
-        restore-keys: ${{ steps.detect.outputs.manager }}-${{ runner.os }}-
+        restore-keys: ${{ steps.detect.outputs.manager == 'npm' && format('npm-{0}-', runner.os) || '' }}
 
     - name: Install dependencies
       shell: bash
