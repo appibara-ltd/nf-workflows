@@ -59,6 +59,8 @@ If `src/nf_files` exists, the workflow runs `npm run app splash` and `npm run ap
 | `build-number` | store's latest + 1 | Build number / version code |
 | `sdk-version` | | NativeFlow SDK version, for `nf_files` repos |
 | `sdk-url` | `https://sdk.nativeflow.app/sdk` | Where the SDK is downloaded from |
+| `prebuilds` | `true` | Use the SDK's compiled native libraries |
+| `prebuilds-url` | `https://sdk.nativeflow.app/prebuilds` | Where the prebuilds are downloaded from |
 | `appitool-version` | `latest` | Pin it for repeatable builds |
 | `node-version` | project's, then `24` | |
 | `bun-version` | project's, then `latest` | Only used with a `bun.lock` |
@@ -68,6 +70,15 @@ If `src/nf_files` exists, the workflow runs `npm run app splash` and `npm run ap
 | `ios-runner` | `xcode-27` | Must have the chosen Xcode. `macos-26` only has Xcode 26 |
 | `android-runner` | `ubuntu-latest` | |
 | `artifact-retention-days` | `7` | How long the IPA, AAB or APK stays on the run |
+
+### Prebuilds
+
+With `sdk-version` set, `release.yml` downloads `prebuilds-ios-<version>.zip` and `prebuilds-android-<version>.zip` from `prebuilds-url` and unpacks them to `prebuilds/ios` and `prebuilds/android` in the app. The build then takes the native libraries from there instead of compiling them.
+
+- SDKs before `0.0.22-rc.46` don't use prebuilds.
+- If a zip can't be downloaded, the run shows a warning and compiles from source.
+- On iOS they need Xcode 27.2 and `use-frameworks: dynamic`, the defaults. If you change either, set `prebuilds: false`.
+- JS bundles don't need them.
 
 ### Tools
 

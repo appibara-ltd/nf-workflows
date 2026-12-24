@@ -1,0 +1,50 @@
+name: Setup NativeFlow prebuilds
+description: Download the SDK's compiled native libraries to prebuilds/<platform>, so the build doesn't compile them again. Run after setup-sdk, before `pod install` or Gradle. Without them the build compiles from source.
+
+inputs:
+  platform:
+    description: "`ios` or `android`."
+    required: true
+  version:
+    description: SDK version. Must be the version of the installed SDK. Downloads `<url>/prebuilds-<platform>-<version>.zip`.
+    required: true
+  url:
+    description: Base URL the prebuilds are downloaded from.
+    required: false
+    default: https://sdk.nativeflow.app/prebuilds
+
+runs:
+  using: composite
+  steps:
+    - name: Install NativeFlow prebuilds
+      shell: bash
+      env:
+        PLATFORM: ${{ inputs.platform }}
+        SDK_VERSION: ${{ inputs.version }}
+        PREBUILDS_URL: ${{ inputs.url }}
+      run: |
+        set -euo pipefail
+        # SDKs before 0.0.22-rc.46 don't have the code that reads the prebuilds.
+        if [ ! -f android/prebuilds.gradle ] || [ ! -f rnrepo.config.json ]; then
+          echo "::notice title=NativeFlow prebuilds::This SDK doesn't use prebuilds. Native libraries are compiled from source."
+          exit 0
+        fi
+
+        URL="${PREBUILDS_URL%/}/prebuilds-${PLATFORM}-${SDK_VERSION}.zip"
+        TMP="$(mktemp -d)"
+        trap 'rm -rf "$TMP"' EXIT
+        if ! curl -fsSL --retry 3 "$URL" -o "$TMP/prebuilds.zip"; then
+          echo "::warning title=NativeFlow prebuilds::Could not download $URL. Native libraries are compiled from source, which takes longer."
+          exit 0
+        fi
+
+        # The zip holds prebuilds/<platform>/. A broken one must not end up in the app.
+        unzip -q "$TMP/prebuilds.zip" -d "$TMP/files"
+        if [ ! -d "$TMP/files/prebuilds/$PLATFORM" ]; then
+          echo "::error title=NativeFlow prebuilds::$URL does not contain prebuilds/$PLATFORM."
+          exit 1
+        fi
+        mkdir -p prebuilds
+        rm -rf "prebuilds/$PLATFORM"
+        mv "$TMP/files/prebuilds/$PLATFORM" "prebuilds/$PLATFORM"
+        echo "Installed $(find "prebuilds/$PLATFORM" \( -name '*.aar' -o -name '*.xcframework.zip' \) | wc -l | tr -d ' ') prebuilt files for $PLATFORM"

@@ -45,6 +45,14 @@ on:
         description: Base URL of the NativeFlow SDK
         type: string
         default: https://sdk.nativeflow.app/sdk
+      prebuilds:
+        description: Use the SDK's compiled native libraries. Turn off to compile everything, such as with another Xcode
+        type: boolean
+        default: true
+      prebuilds-url:
+        description: Base URL of the prebuilds
+        type: string
+        default: https://sdk.nativeflow.app/prebuilds
 
       appitool-version:
         description: appitool version
@@ -141,6 +149,13 @@ jobs:
           version: ${{ inputs.sdk-version }}
           url: ${{ inputs.sdk-url }}
 
+      - uses: appibara-ltd/nf-workflows/.github/actions/setup-prebuilds@v2
+        if: ${{ inputs.sdk-version && inputs.prebuilds }}
+        with:
+          platform: ios
+          version: ${{ inputs.sdk-version }}
+          url: ${{ inputs.prebuilds-url }}
+
       - uses: appibara-ltd/nf-workflows/.github/actions/setup-tools@v2
         with:
           node-version: ${{ inputs.node-version }}
@@ -223,6 +238,13 @@ jobs:
         with:
           version: ${{ inputs.sdk-version }}
           url: ${{ inputs.sdk-url }}
+
+      - uses: appibara-ltd/nf-workflows/.github/actions/setup-prebuilds@v2
+        if: ${{ inputs.sdk-version && inputs.prebuilds }}
+        with:
+          platform: android
+          version: ${{ inputs.sdk-version }}
+          url: ${{ inputs.prebuilds-url }}
 
       - uses: appibara-ltd/nf-workflows/.github/actions/setup-tools@v2
         with:
