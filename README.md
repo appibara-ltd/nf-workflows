@@ -73,10 +73,12 @@ If `src/nf_files` exists, the workflow runs `npm run app splash` and `npm run ap
 
 ### Prebuilds
 
-With `sdk-version` set, `release.yml` downloads `prebuilds-ios-<version>.zip` and `prebuilds-android-<version>.zip` from `prebuilds-url` and unpacks them to `prebuilds/ios` and `prebuilds/android` in the app. The build then takes the native libraries from there instead of compiling them.
+With `sdk-version` set, `release.yml` downloads the SDK's compiled native libraries from `prebuilds-url` to `prebuilds/ios` and `prebuilds/android` in the app. The build then takes them from there instead of compiling them.
 
+- Each library has its own file, such as `prebuild-ios-react-native-screens-4.31.0-rn0.88.1-<fingerprint>.zip`. The SDK's `prebuilds.json` has the names. SDK versions with the same library share its file, so never delete one that another SDK names.
+- SDKs up to `0.0.22-rc.50` have no `prebuilds.json`. All their libraries are in `prebuilds-ios-<version>.zip` and `prebuilds-android-<version>.zip`.
 - SDKs before `0.0.22-rc.46` don't use prebuilds.
-- If a zip can't be downloaded, the run shows a warning and compiles from source.
+- If a library can't be downloaded, the run shows a warning and compiles that one from source.
 - On iOS they need Xcode 27.2 and `use-frameworks: dynamic`, the defaults. If you change either, set `prebuilds: false`.
 - JS bundles don't need them.
 

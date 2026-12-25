@@ -6,7 +6,7 @@ inputs:
     description: "`ios` or `android`."
     required: true
   version:
-    description: SDK version. Must be the version of the installed SDK. Downloads `<url>/prebuilds-<platform>-<version>.zip`.
+    description: SDK version. Must be the version of the installed SDK. Only names the file of SDKs up to 0.0.22-rc.50, which have no `prebuilds.json`.
     required: true
   url:
     description: Base URL the prebuilds are downloaded from.
@@ -30,21 +30,52 @@ runs:
           exit 0
         fi
 
-        URL="${PREBUILDS_URL%/}/prebuilds-${PLATFORM}-${SDK_VERSION}.zip"
+        # Installs a zip, which holds prebuilds/<platform>/. A broken one must not end up in the app.
+        install_zip() {
+          rm -rf "$TMP/files"
+          unzip -q "$1" -d "$TMP/files"
+          if [ ! -d "$TMP/files/prebuilds/$PLATFORM" ]; then
+            echo "::error title=NativeFlow prebuilds::${1##*/} does not contain prebuilds/$PLATFORM."
+            exit 1
+          fi
+          cp -R "$TMP/files/prebuilds/$PLATFORM/." "prebuilds/$PLATFORM/"
+        }
+        BASE="${PREBUILDS_URL%/}"
         TMP="$(mktemp -d)"
         trap 'rm -rf "$TMP"' EXIT
-        if ! curl -fsSL --retry 3 "$URL" -o "$TMP/prebuilds.zip"; then
-          echo "::warning title=NativeFlow prebuilds::Could not download $URL. Native libraries are compiled from source, which takes longer."
-          exit 0
-        fi
-
-        # The zip holds prebuilds/<platform>/. A broken one must not end up in the app.
-        unzip -q "$TMP/prebuilds.zip" -d "$TMP/files"
-        if [ ! -d "$TMP/files/prebuilds/$PLATFORM" ]; then
-          echo "::error title=NativeFlow prebuilds::$URL does not contain prebuilds/$PLATFORM."
-          exit 1
-        fi
-        mkdir -p prebuilds
         rm -rf "prebuilds/$PLATFORM"
-        mv "$TMP/files/prebuilds/$PLATFORM" "prebuilds/$PLATFORM"
+
+        if [ -f prebuilds.json ]; then
+          # One file for each library, by its npm name. SDKs with the same version of a library share its file.
+          if ! jq -r --arg platform "$PLATFORM" '.[$platform] | to_entries[] | "\(.key) \(.value)"' prebuilds.json > "$TMP/list" ||
+            [ ! -s "$TMP/list" ] || grep -qvE '^[@A-Za-z0-9._/-]+ prebuild-[A-Za-z0-9._-]+\.zip$' "$TMP/list"; then
+            echo "::error title=NativeFlow prebuilds::prebuilds.json of this SDK has no valid list for $PLATFORM."
+            exit 1
+          fi
+          mkdir "$TMP/zips"
+          # A file only gets its name when it's complete. What failed is looked at below.
+          export BASE TMP
+          cut -d ' ' -f 2 "$TMP/list" | xargs -P 8 -I {} bash -c \
+            'curl -fsSL --retry 3 "$BASE/$1" -o "$TMP/zips/$1.part" && mv "$TMP/zips/$1.part" "$TMP/zips/$1"' _ {} || true
+
+          mkdir -p "prebuilds/$PLATFORM"
+          while read -r NAME FILE; do
+            if [ -f "$TMP/zips/$FILE" ]; then
+              install_zip "$TMP/zips/$FILE"
+            else
+              echo "::warning title=NativeFlow prebuilds::Could not download $BASE/$FILE. $NAME is compiled from source, which takes longer."
+              # Or the build takes the library from rnrepo.org, which doesn't have the SDK's patches.
+              jq --arg platform "$PLATFORM" --arg name "$NAME" '.denyList[$platform] += [$name]' rnrepo.config.json > "$TMP/config"
+              cp "$TMP/config" rnrepo.config.json
+            fi
+          done < "$TMP/list"
+        else
+          URL="$BASE/prebuilds-${PLATFORM}-${SDK_VERSION}.zip"
+          if ! curl -fsSL --retry 3 "$URL" -o "$TMP/prebuilds.zip"; then
+            echo "::warning title=NativeFlow prebuilds::Could not download $URL. Native libraries are compiled from source, which takes longer."
+            exit 0
+          fi
+          mkdir -p "prebuilds/$PLATFORM"
+          install_zip "$TMP/prebuilds.zip"
+        fi
         echo "Installed $(find "prebuilds/$PLATFORM" \( -name '*.aar' -o -name '*.xcframework.zip' \) | wc -l | tr -d ' ') prebuilt files for $PLATFORM"
