@@ -46,9 +46,13 @@ on:
         type: string
         default: https://sdk.nativeflow.app/sdk
       prebuilds:
-        description: Use the SDK's compiled native libraries. Turn off to compile everything, such as with another Xcode
+        description: Download the SDK's compiled native libraries. When off, the app's rnrepo plugin can still take libraries from rnrepo.org
         type: boolean
         default: true
+      disable-rnrepo:
+        description: Turn off the app's rnrepo plugin, so all native libraries are compiled from source. The prebuilds are not downloaded either
+        type: boolean
+        default: false
       prebuilds-url:
         description: Base URL of the prebuilds
         type: string
@@ -130,6 +134,20 @@ permissions:
   contents: write # appitool pushes the release tag
 
 jobs:
+  # Otherwise a wrong platform skips both jobs and the run looks successful.
+  check-platform:
+    name: Check platform
+    if: ${{ !contains(fromJSON('["both", "ios", "android"]'), inputs.platform) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Report the wrong platform
+        run: |
+          echo "::error title=Release::Unknown platform '$PLATFORM'. Use both, ios or android."
+          exit 1
+        env:
+          PLATFORM: ${{ inputs.platform }}
+
   ios:
     name: iOS
     if: ${{ contains(fromJSON('["both", "ios"]'), inputs.platform) }}
@@ -150,11 +168,16 @@ jobs:
           url: ${{ inputs.sdk-url }}
 
       - uses: appibara-ltd/nf-workflows/.github/actions/setup-prebuilds@v2
-        if: ${{ inputs.sdk-version && inputs.prebuilds }}
+        if: ${{ inputs.sdk-version && inputs.prebuilds && !inputs.disable-rnrepo }}
         with:
           platform: ios
           version: ${{ inputs.sdk-version }}
           url: ${{ inputs.prebuilds-url }}
+
+      # Only set when it's on: the plugin turns off for any value, even 0 or an empty one.
+      - name: Disable rnrepo
+        if: ${{ inputs.disable-rnrepo }}
+        run: echo "DISABLE_RNREPO=1" >> "$GITHUB_ENV"
 
       - uses: appibara-ltd/nf-workflows/.github/actions/setup-tools@v2
         with:
@@ -164,6 +187,7 @@ jobs:
       - uses: appibara-ltd/nf-workflows/.github/actions/setup-js@v2
 
       - uses: appibara-ltd/nf-workflows/.github/actions/configure-app@v2
+        id: app
         with:
           name: ${{ inputs.name }}
           version: ${{ inputs.version }}
@@ -213,7 +237,7 @@ jobs:
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with:
-          name: ios-${{ inputs.distribution }}
+          name: ${{ steps.app.outputs.bundle-id }}_ios_${{ inputs.distribution }}
           path: |
             ~/.appitool/ios/*/build/*/*.ipa
             ~/.appitool/ios/*/build/*/*.dSYM.zip
@@ -240,11 +264,16 @@ jobs:
           url: ${{ inputs.sdk-url }}
 
       - uses: appibara-ltd/nf-workflows/.github/actions/setup-prebuilds@v2
-        if: ${{ inputs.sdk-version && inputs.prebuilds }}
+        if: ${{ inputs.sdk-version && inputs.prebuilds && !inputs.disable-rnrepo }}
         with:
           platform: android
           version: ${{ inputs.sdk-version }}
           url: ${{ inputs.prebuilds-url }}
+
+      # Only set when it's on: the plugin turns off for any value, even 0 or an empty one.
+      - name: Disable rnrepo
+        if: ${{ inputs.disable-rnrepo }}
+        run: echo "DISABLE_RNREPO=1" >> "$GITHUB_ENV"
 
       - uses: appibara-ltd/nf-workflows/.github/actions/setup-tools@v2
         with:
@@ -256,6 +285,7 @@ jobs:
       - uses: appibara-ltd/nf-workflows/.github/actions/setup-js@v2
 
       - uses: appibara-ltd/nf-workflows/.github/actions/configure-app@v2
+        id: app
         with:
           name: ${{ inputs.name }}
           version: ${{ inputs.version }}
@@ -303,7 +333,7 @@ jobs:
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with:
-          name: android-${{ inputs.distribution }}
+          name: ${{ steps.app.outputs.bundle-id }}_android_${{ inputs.distribution }}
           path: |
             ~/.appitool/android/*/build/*/*.aab
             ~/.appitool/android/*/build/*/*.apk

@@ -59,7 +59,8 @@ If `src/nf_files` exists, the workflow runs `npm run app splash` and `npm run ap
 | `build-number` | store's latest + 1 | Build number / version code |
 | `sdk-version` | | NativeFlow SDK version, for `nf_files` repos |
 | `sdk-url` | `https://sdk.nativeflow.app/sdk` | Where the SDK is downloaded from |
-| `prebuilds` | `true` | Use the SDK's compiled native libraries |
+| `prebuilds` | `true` | Download the SDK's compiled native libraries. `false` doesn't turn off rnrepo, see [Prebuilds](#prebuilds) |
+| `disable-rnrepo` | `false` | Turn off the rnrepo plugin and compile all native libraries from source |
 | `prebuilds-url` | `https://sdk.nativeflow.app/prebuilds` | Where the prebuilds are downloaded from |
 | `appitool-version` | `latest` | Pin it for repeatable builds |
 | `node-version` | project's, then `24` | |
@@ -79,8 +80,13 @@ With `sdk-version` set, `release.yml` downloads the SDK's compiled native librar
 - SDKs up to `0.0.22-rc.50` have no `prebuilds.json`. All their libraries are in `prebuilds-ios-<version>.zip` and `prebuilds-android-<version>.zip`.
 - SDKs before `0.0.22-rc.46` don't use prebuilds.
 - If a library can't be downloaded, the run shows a warning and compiles that one from source.
-- On iOS they need Xcode 27.2 and `use-frameworks: dynamic`, the defaults. If you change either, set `prebuilds: false`.
+- On iOS they need Xcode 27.2 and `use-frameworks: dynamic`, the defaults. If you change either, set `disable-rnrepo: true`.
+- `prebuilds: false` only skips this download. The app's rnrepo plugin stays on and can take libraries from rnrepo.org, which don't have the SDK's patches. To compile everything from source, set `disable-rnrepo: true`. It also works in full projects that use rnrepo.
 - JS bundles don't need them.
+
+### Build files
+
+The IPA, AAB or APK is attached to the run as `<bundle-id>_<platform>_<distribution>`, such as `com.example.app_ios_appstore`.
 
 ### Tools
 

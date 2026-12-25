@@ -1,5 +1,5 @@
 name: Setup NativeFlow prebuilds
-description: Download the SDK's compiled native libraries to prebuilds/<platform>, so the build doesn't compile them again. Run after setup-sdk, before `pod install` or Gradle. Without them the build compiles from source.
+description: Download the SDK's compiled native libraries to prebuilds/<platform>, so the build doesn't compile them again. Run after setup-sdk, before `pod install` or Gradle. Without them the app's rnrepo plugin takes what rnrepo.org has and the build compiles the rest. Set DISABLE_RNREPO=1 to compile everything.
 
 inputs:
   platform:
@@ -26,7 +26,7 @@ runs:
         set -euo pipefail
         # SDKs before 0.0.22-rc.46 don't have the code that reads the prebuilds.
         if [ ! -f android/prebuilds.gradle ] || [ ! -f rnrepo.config.json ]; then
-          echo "::notice title=NativeFlow prebuilds::This SDK doesn't use prebuilds. Native libraries are compiled from source."
+          echo "::notice title=NativeFlow prebuilds::This SDK doesn't use NativeFlow prebuilds."
           exit 0
         fi
 
@@ -72,7 +72,7 @@ runs:
         else
           URL="$BASE/prebuilds-${PLATFORM}-${SDK_VERSION}.zip"
           if ! curl -fsSL --retry 3 "$URL" -o "$TMP/prebuilds.zip"; then
-            echo "::warning title=NativeFlow prebuilds::Could not download $URL. Native libraries are compiled from source, which takes longer."
+            echo "::warning title=NativeFlow prebuilds::Could not download $URL. The build takes native libraries from rnrepo.org or compiles them from source, which takes longer."
             exit 0
           fi
           mkdir -p "prebuilds/$PLATFORM"
